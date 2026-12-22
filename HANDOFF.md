@@ -3,6 +3,22 @@
 Документ для передачи задачи: что решено, почему, и что делать дальше.
 Не спецификация «на будущее» — это текущее состояние проекта на момент передачи.
 
+## Обновление 22.12.2026: Hysteria2 (читать первым)
+
+- Добавлена поддержка ссылок `hy2://` и `hysteria2://`: `parse_link` (auth@host:port,
+  `sni`, `alpn` по умолчанию `h3`, `fp` по умолчанию `chrome`), outbound
+  `protocol: hysteria` (`version 2`, `hysteriaSettings.auth`,
+  `finalmask.quicParams.congestion=bbr`), `build_test_config`/`test`/`status`.
+  Для Hysteria2 не добавляется `mux` в dns-proxy (свои QUIC-потоки/UDP).
+- Коммит `216c645` в `main`; обновлены `sha256sums`, `local-deploy/vless-tunnel-local.tar.gz`,
+  README и подпись в web-форме.
+- На роутере `192.168.1.1` установлен новый скрипт, ссылка переключена на
+  `hy2://…` (клиент `ROUTER` из `~/projects/vpn-autoxray/.secrets/links.txt`).
+  Проверено: `vless-tunnel status` → `туннель: сервер доступен`, YouTube 0.4–1.2 с;
+  замер через роутер ~5.6 МБ/с (~45 Мбит/с) против ~1.7 МБ/с на XHTTP.
+- Xray на роутере 26.3.27 Hysteria2 outbound поддерживает. На ПК/телефонах
+  Hysteria2 также в подписке Xray; OpenVPN на VPS заблокирован провайдером и удалён.
+
 ## Текущее состояние на 26.10.2026 (читать первым)
 
 - **Код**: один установщик на три режима — `sh install.sh
