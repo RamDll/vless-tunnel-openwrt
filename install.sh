@@ -2,7 +2,7 @@
 # install.sh — установка vless-tunnel на OpenWrt
 #
 # Использование:
-#   sh install.sh [whitelist|proxy|dns] ["vless://..."]
+#   sh install.sh [whitelist|proxy|dns] ["vless://..." | "hy2://..."]
 #
 #   whitelist — в туннель только domains/subnets (по умолчанию при первой
 #               установке); решение принимает Xray по TLS SNI/HTTP Host
@@ -261,7 +261,7 @@ vless-tunnel _apply-nft || die "nft-правила не применились"
 
 if [ -n "$LINK" ] && ! vless-tunnel set-link "$LINK"; then
 	log "предупреждение: ссылка не распознана, установка продолжается без неё"
-	log "задайте её отдельно: vless-tunnel set-link \"vless://...\""
+	log "задайте её отдельно: vless-tunnel set-link \"vless://... или hy2://...\""
 	LINK=
 fi
 
@@ -314,7 +314,7 @@ fi
 log "готово (режим $VARIANT)."
 echo
 if [ -z "$LINK" ] && [ -z "$(uci -q get vless-tunnel.main.link)" ]; then
-	echo "Дальше:  vless-tunnel set-link \"vless://...\""
+	echo "Дальше:  vless-tunnel set-link \"vless://... или hy2://...\""
 fi
 echo "         vless-tunnel test      — проверить связь с сервером"
 echo "         vless-tunnel on        — включить туннель"

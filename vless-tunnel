@@ -1,7 +1,7 @@
 #!/usr/bin/ucode
 // /usr/bin/vless-tunnel
 //
-// Разбор vless:// перенесён с Python (github.com/RamDll/vless-tunnel,
+// Разбор vless:// и hy2:// (Hysteria2) — исходно с Python (github.com/RamDll/vless-tunnel,
 // vless-tunnel.sh) на ucode. Три режима (UCI mode):
 //
 //   whitelist, proxy — TPROXY в nftables перехватывает ВЕСЬ TCP/UDP из LAN
@@ -198,14 +198,30 @@ function split_hostport(hp) {
 // --- разбор ссылки ------------------------------------------------------
 function parse_link(raw) {
 	raw = trim(trim(trim(raw ?? ''), '"'), "'");
-	let m = match(raw, /vless:\/\//i);
-	if (!m) fail('ожидается ссылка, начинающаяся с vless://');
-	let idx = index(lc(raw), 'vless://');
+	let low = lc(raw);
+	let scheme = '';
+	let idx = index(low, 'vless://');
+	let prefix = 'vless://';
+	if (idx >= 0) {
+		scheme = 'vless';
+	} else {
+		let i_hy2 = index(low, 'hy2://');
+		let i_hysteria2 = index(low, 'hysteria2://');
+		if (i_hysteria2 >= 0 && (i_hy2 < 0 || i_hysteria2 <= i_hy2)) {
+			scheme = 'hy2';
+			idx = i_hysteria2;
+			prefix = 'hysteria2://';
+		} else if (i_hy2 >= 0) {
+			scheme = 'hy2';
+			idx = i_hy2;
+			prefix = 'hy2://';
+		}
+	}
+	if (idx < 0) fail('ожидается ссылка vless:// или hy2://');
 	let link = replace(substr(raw, idx), /\s+/g, '');
-	if (!link || match(link, /^vless:\/\/\s*$/i))
+	let body = substr(link, length(prefix));
+	if (!body || trim(body) == '')
 		fail('ссылка пустая');
-
-	let body = substr(link, length('vless://'));
 	let frag = '';
 	let hashPos = index(body, '#');
 	if (hashPos >= 0) {
@@ -219,12 +235,13 @@ function parse_link(raw) {
 		body = substr(body, 0, qPos);
 	}
 	let atPos = rindex(body, '@');
-	if (atPos < 0) fail('в ссылке нет части «UUID@хост:порт»');
-	let uuid = pct_decode(trim(substr(body, 0, atPos)));
+	if (atPos < 0) fail('в ссылке нет части «' +
+		(scheme == 'hy2' ? 'пароль@хост:порт' : 'UUID@хост:порт') + '»');
+	let userinfo = pct_decode(trim(substr(body, 0, atPos)));
 	let hp = split_hostport(substr(body, atPos + 1));
 	let host = hp[0];
 	let portStr = hp[1];
-	if (!uuid) fail('в ссылке не указан UUID');
+	if (!userinfo) fail(scheme == 'hy2' ? 'в ссылке не указан пароль Hysteria2' : 'в ссылке не указан UUID');
 	if (!host) fail('в ссылке не указан адрес сервера');
 	let port = portStr ? int(portStr) : 443;
 	if (type(port) != 'int' || port < 1 || port > 65535)
@@ -239,6 +256,31 @@ function parse_link(raw) {
 			let v = eq >= 0 ? pct_decode(substr(pair, eq + 1), true) : '';
 			if (k) q[k] = v;
 		}
+	}
+
+	if (scheme == 'hy2') {
+		if (trim(q.obfs || '')) fail('Hysteria2 obfs не поддерживается');
+		let alpn_hy2 = [];
+		for (let a in split(q.alpn || 'h3', /[,\s]+/))
+			if (a) push(alpn_hy2, a);
+		let insecure = lc(trim(q.allowinsecure || q.insecure || '')) in {'1':1, 'true':1, 'yes':1, 'on':1};
+		return {
+			link: link,
+			protocol: 'hy2',
+			name: frag,
+			auth: userinfo,
+			host: host,
+			port: port,
+			host_is_ip: is_ip(host),
+			network: 'hysteria2',
+			security: 'tls',
+			encryption: 'none',
+			flow: '',
+			sni: trim(q.sni || ''),
+			alpn: alpn_hy2,
+			fp: trim(q.fp || '') || 'chrome',
+			allow_insecure: insecure,
+		};
 	}
 
 	let net = lc(trim(q.type || q.network || 'tcp'));
@@ -259,8 +301,9 @@ function parse_link(raw) {
 
 	let p = {
 		link: link,
+		protocol: 'vless',
 		name: frag,
-		uuid: uuid,
+		uuid: userinfo,
 		host: host,
 		port: port,
 		host_is_ip: is_ip(host),
@@ -388,12 +431,47 @@ function build_stream(p) {
 	return st;
 }
 
-// Xray с flow=xtls-rprx-vision сам отклоняет UDP/443 (QUIC). Суффикс
-// -udp443 — чисто клиентский флаг (сервер видит xtls-rprx-vision), без
-// него QUIC/HTTP-3 через туннель не работает.
 function effective_flow(p) {
 	if (p.flow == 'xtls-rprx-vision') return 'xtls-rprx-vision-udp443';
 	return p.flow;
+}
+
+
+// Hysteria2: TLS/ALPN h3 поверх QUIC, авторизация паролем из ссылки.
+function build_hy2_stream(p) {
+	let ts = { serverName: p.sni || p.host };
+	if (p.fp) ts.fingerprint = p.fp;
+	ts.alpn = length(p.alpn) ? p.alpn : ['h3'];
+	if (p.allow_insecure) ts.allowInsecure = true;
+	return {
+		network: 'hysteria',
+		security: 'tls',
+		tlsSettings: ts,
+		hysteriaSettings: { version: 2, auth: p.auth },
+		finalmask: { quicParams: { congestion: 'bbr' } },
+	};
+}
+
+// Единая сборка proxy-outbound для VLESS и Hysteria2.
+function build_proxy_out(p) {
+	if (p.protocol == 'hy2') {
+		return {
+			tag: 'proxy',
+			protocol: 'hysteria',
+			settings: { address: p.host, port: p.port, version: 2 },
+			streamSettings: build_hy2_stream(p),
+		};
+	}
+	let flow = effective_flow(p);
+	let user = { id: p.uuid, encryption: p.encryption || 'none' };
+	if (flow) user.flow = flow;
+	return {
+		tag: 'proxy',
+		protocol: 'vless',
+		settings: { vnext: [{ address: p.host, port: p.port, users: [user] }] },
+		streamSettings: build_stream(p),
+		mux: { enabled: false },
+	};
 }
 
 // --- мелкие обёртки над fs / shell --------------------------------------
@@ -454,17 +532,7 @@ function read_list(path) {
 // В режиме dns sniffing и доменных правил нет: в TPROXY и так попадает
 // только то, что nftables решил тоннелировать, — всё это идёт в туннель.
 function build_config(p, o) {
-	let flow = effective_flow(p);
-	let user = { id: p.uuid, encryption: p.encryption || 'none' };
-	if (flow) user.flow = flow;
-
-	let proxy_out = {
-		tag: 'proxy',
-		protocol: 'vless',
-		settings: { vnext: [{ address: p.host, port: p.port, users: [user] }] },
-		streamSettings: build_stream(p),
-		mux: { enabled: false },
-	};
+	let proxy_out = build_proxy_out(p);
 	let direct_out = { tag: 'direct', protocol: 'freedom', settings: {} };
 
 	// Тот же сервер для DNS-запросов dnsmasq (dns-in), но с XUDP: каждый
@@ -479,7 +547,9 @@ function build_config(p, o) {
 	if (o.tunnel_dns) {
 		dns_out = json(sprintf('%J', proxy_out));
 		dns_out.tag = 'dns-proxy';
-		dns_out.mux = { enabled: true, concurrency: -1, xudpConcurrency: 8 };
+		// Mux.Cool поверх Hysteria не нужен: у неё свои QUIC-потоки/UDP.
+		if (p.protocol != 'hy2')
+			dns_out.mux = { enabled: true, concurrency: -1, xudpConcurrency: 8 };
 	}
 
 	// «В туннель» при fallback=1 — не сам proxy-outbound, а балансер над
@@ -1071,9 +1141,6 @@ function tunnel_state() {
 // падает с "Operation not permitted" и путает относительные редиректы —
 // с фиксированным форвардом wget просто стучится в 127.0.0.1 напрямую.
 function build_test_config(p) {
-	let flow = effective_flow(p);
-	let user = { id: p.uuid, encryption: p.encryption || 'none' };
-	if (flow) user.flow = flow;
 	return {
 		log: { loglevel: 'warning' },
 		inbounds: [{
@@ -1081,12 +1148,7 @@ function build_test_config(p) {
 			protocol: 'dokodemo-door',
 			settings: { address: TEST_TARGET, port: 80, network: 'tcp' },
 		}],
-		outbounds: [{
-			tag: 'proxy', protocol: 'vless',
-			settings: { vnext: [{ address: p.host, port: p.port, users: [user] }] },
-			streamSettings: build_stream(p),
-			mux: { enabled: false },
-		}],
+		outbounds: [build_proxy_out(p)],
 	};
 }
 
@@ -1155,7 +1217,7 @@ function cmd_set_link(link) {
 // просто читаются на отображение.
 function cmd_build_config() {
 	let cfg = cfg_get_all();
-	if (!cfg.link) fail('ссылка не задана — vless-tunnel set-link "vless://..."');
+	if (!cfg.link) fail('ссылка не задана — vless-tunnel set-link "vless://..." или "hy2://..."');
 	let p = parse_link(cfg.link);
 	let o = default_opts();
 	o.server_ips = server_ips(p);
@@ -1203,13 +1265,13 @@ function cmd_setup(link) {
 	if (link) {
 		cmd_set_link(link);
 	} else {
-		print('дальше: vless-tunnel set-link "vless://..."\n');
+		print('дальше: vless-tunnel set-link "vless://..." или "hy2://..."\n');
 	}
 }
 
 function cmd_on() {
 	if (!fs.access(CONFIG_JSON))
-		fail('нет конфигурации — сначала vless-tunnel set-link "vless://..."');
+		fail('нет конфигурации — сначала vless-tunnel set-link "vless://..." или "hy2://..."');
 	cfg_set({ enabled: '1' });
 	let r = run_capture(INIT_SCRIPT + ' start');
 	if (r.output) print(r.output);
@@ -1294,7 +1356,7 @@ function cmd_status() {
 // inbound на TEST_PORT, реальный proxy-outbound из сохранённой ссылки.
 function cmd_test() {
 	let cfg = cfg_get_all();
-	if (!cfg.link) fail('ссылка не задана — vless-tunnel set-link "vless://..."');
+	if (!cfg.link) fail('ссылка не задана — vless-tunnel set-link "vless://..." или "hy2://..."');
 	let p = parse_link(cfg.link);
 
 	let tmp = '/tmp/vless-tunnel-test.json';

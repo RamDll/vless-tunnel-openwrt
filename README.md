@@ -1,6 +1,7 @@
 # vless-tunnel-openwrt
 
 Минимальный клиент выборочной маршрутизации VLESS для OpenWrt на Xray-core.
+Поддерживаются ссылки `vless://` (VLESS, включая XHTTP/Reality) и `hy2://` (Hysteria2, QUIC/UDP 443).
 Ядро только Xray (нужны XHTTP и VLESS Encryption `mlkem768x25519plus`).
 
 Требования: OpenWrt 25.12+, `apk`, `fw4`/`ucode` (входят по умолчанию).

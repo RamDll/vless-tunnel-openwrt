@@ -230,8 +230,8 @@ print('</div>');
 
 print('<div class="card">');
 print('<form method="post">');
-print('<label>Новая ссылка сервера (vless://…)</label>');
-print('<input type="text" name="link" placeholder="vless://uuid@host:port?...">');
+print('<label>Новая ссылка сервера (vless://… или hy2://…)</label>');
+print('<input type="text" name="link" placeholder="vless://… или hy2://...">');
 print('<button class="btn-save" name="action" value="set-link" type="submit">Сохранить</button>');
 print('</form>');
 print('</div>');
